@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>لعبة تفادي الساقط</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    .hud {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .badge {
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+
+    .game-wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 440px;
+      height: 70vh;
+      min-height: 440px;
+      max-height: 680px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 2px solid rgba(148, 163, 184, 0.25);
+      background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(4px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .overlay h1 {
+      margin: 0;
+      font-size: 28px;
+      color: #38bdf8;
+    }
+
+    .overlay p {
+      margin: 0;
+      font-size: 15px;
+      color: #cbd5e1;
+      line-height: 1.6;
+      max-width: 300px;
+    }
+
+    .final-score {
+      font-size: 20px;
+      font-weight: 800;
+      color: #facc15;
+    }
+
+    button.btn {
+      background: #22c55e;
+      color: #052e16;
+      border: none;
+      padding: 12px 28px;
+      font-size: 17px;
+      font-weight: 800;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    button.btn:hover {
+      background: #4ade80;
+    }
+
+    button.btn:active {
+      transform: scale(0.96);
+    }
+
+    .controls-hint {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #94a3b8;
+      text-align: center;
+      padding: 0 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="badge">النقاط: <span id="score">0</span></div>
+    <div class="badge">أفضل نتيجة: <span id="best">0</span></div>
+  </div>
+
+  <div class="game-wrapper">
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="startScreen" class="overlay">
+      <h1>تفادي الساقط</h1>
+      <p>اجمع النجوم الصفراء (+10) وتفادى الصخور الحمراء. السرعة كتزيد كل ما طلعت نقاطك!</p>
+      <button id="startBtn" class="btn">ابدأ اللعب</button>
+    </div>
+
+    <div id="gameOverScreen" class="overlay hidden">
+      <h1>انتهت الجولة</h1>
+      <div class="final-score">نتيجتك: <span id="finalScore">0</span></div>
+      <p id="newBestMsg" style="color: #4ade80; font-weight: 700; display: none;">رقم قياسي جديد!</p>
+      <button id="restartBtn" class="btn">العب مرة أخرى</button>
+    </div>
+  </div>
+
+  <div class="controls-hint">
+    على الهاتف: اسحب بإصبعك أو المس اليمين/اليسار · على الحاسوب: الأسهم (← / →) أو A / D أو الماوس
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const scoreEl = document.getElementById("score");
+    const bestEl = document.getElementById("best");
+    const finalScoreEl = document.getElementById("finalScore");
+    const newBestMsg = document.getElementById("newBestMsg");
+
+    const startScreen = document.getElementById("startScreen");
+    const gameOverScreen = document.getElementById("gameOverScreen");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    const STORAGE_KEY = "dodge_fall_best_score_v1";
+    let bestScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
+    bestEl.textContent = bestScore;
+
+    // صوت بسيط بدون ملفات خارجية (Web Audio API)
+    let audioCtx = null;
+    function playTone(freq, duration, type = "sine", volume = 0.08) {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (_) {}
+    }
+
+    let width = 400;
+    let height = 560;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      width = rect.width;
+      height = rect.height;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (player) {
+        player.y = height - player.radius - 22;
+        player.x = Math.max(player.radius + 8, Math.min(width - player.radius - 8, player.x));
+      }
+    }
+
+    let state = "start"; // "start" | "playing" | "gameover"
+    let score = 0;
+    let speedMultiplier = 1;
+    let spawnTimer = 0;
+    let lastTime = 0;
+
+    const player = {
+      x: 200,
+      y: 500,
+      radius: 20,
+      speed: 340,
+      targetX: null
+    };
+
+    let items = []; // { x, y, radius, speed, kind: "rock" | "star" }
+
+    const keys = { left: false, right: false };
+
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
+
+    // تحكم لوحة المفاتيح
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+        keys.left = true;
+        player.targetX = null;
+      }
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+        keys.right = true;
+        player.targetX = null;
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = false;
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = false;
+    });
+
+    // تحكم اللمس والماوس
+    function setPointerTarget(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      player.targetX = clientX - rect.left;
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (state !== "playing") return;
+      setPointerTarget(e.clientX);
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (state !== "playing") return;
+      if (e.buttons > 0 || e.pointerType === "touch") {
+        setPointerTarget(e.clientX);
+      }
+    });
+
+    canvas.addEventListener("pointerup", () => {
+      player.targetX = null;
+    });
+
+    function resetGame() {
+      score = 0;
+      speedMultiplier = 1;
+      spawnTimer = 0;
+      items = [];
+      player.x = width / 2;
+      player.y = height - player.radius - 22;
+      player.targetX = null;
+      scoreEl.textContent = "0";
+      newBestMsg.style.display = "none";
+    }
+
+    function startGame() {
+      resetGame();
+      state = "playing";
+      startScreen.classList.add("hidden");
+      gameOverScreen.classList.add("hidden");
+      playTone(520, 0.12, "triangle", 0.08);
+    }
+
+    function endGame() {
+      state = "gameover";
+      playTone(150, 0.28, "sawtooth", 0.1);
+      finalScoreEl.textContent = score;
+
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem(STORAGE_KEY, String(bestScore));
+        bestEl.textContent = bestScore;
+        newBestMsg.style.display = "block";
+      }
+
+      gameOverScreen.classList.remove("hidden");
+    }
+
+    startBtn.addEventListener("click", startGame);
+    restartBtn.addEventListener("click", startGame);
+
+    function spawnItem() {
+      const isStar = Math.random() < 0.28; // 28% نجمة، 72% صخرة
+      const radius = isStar ? 14 : 16 + Math.random() * 8;
+      const margin = radius + 10;
+      const x = margin + Math.random() * Math.max(20, width - margin * 2);
+      const baseSpeed = (165 + Math.random() * 90) * speedMultiplier;
+
+      items.push({
+        x,
+        y: -radius - 10,
+        radius,
+        speed: baseSpeed,
+        kind: isStar ? "star" : "rock"
+      });
+    }
+
+    function update(dt) {
+      if (state !== "playing") return;
+
+      // زيادة تدريجية للسرعة والنتيجة مع الوقت
+      speedMultiplier = Math.min(2.6, speedMultiplier + dt * 0.035);
+      score += Math.floor(dt * 12 * speedMultiplier);
+      scoreEl.textContent = score;
+
+      // حركة اللاعب
+      let moveDir = 0;
+      if (keys.left) moveDir -= 1;
+      if (keys.right) moveDir += 1;
+
+      if (moveDir !== 0) {
+        player.x += moveDir * player.speed * dt;
+      } else if (player.targetX !== null) {
+        const diff = player.targetX - player.x;
+        const maxStep = player.speed * 1.45 * dt;
+        if (Math.abs(diff) <= maxStep) {
+          player.x = player.targetX;
+        } else {
+          player.x += Math.sign(diff) * maxStep;
+        }
+      }
+
+      const minX = player.radius + 8;
+      const maxX = width - player.radius - 8;
+      player.x = Math.max(minX, Math.min(maxX, player.x));
+
+      // توليد العناصر الساقطة
+      spawnTimer -= dt;
+      const spawnInterval = Math.max(0.28, 0.78 / speedMultiplier);
+      if (spawnTimer <= 0) {
+        spawnItem();
+        spawnTimer = spawnInterval;
+      }
+
+      // تحديث العناصر وفحص الاصطدام
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        item.y += item.speed * dt;
+
+        const dx = item.x - player.x;
+        const dy = item.y - player.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < item.radius + player.radius - 3) {
+          if (item.kind === "star") {
+            score += 10;
+            scoreEl.textContent = score;
+            playTone(780, 0.1, "sine", 0.08);
+            items.splice(i, 1);
+            continue;
+          } else {
+            endGame();
+            return;
+          }
+        }
+
+        if (item.y - item.radius > height + 20) {
+          items.splice(i, 1);
+        }
+      }
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.stroke();
+
+      // عينان بسيطتان لزيادة وضوح الاتجاه
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(player.x - 6, player.y - 2, 2.5, 0, Math.PI * 2);
+      ctx.arc(player.x + 6, player.y - 2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawItems() {
+      for (const item of items) {
+        ctx.save();
+        if (item.kind === "rock") {
+          ctx.beginPath();
+          ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
+          ctx.fillStyle = "#ef4444";
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = "#fecaca";
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
+          ctx.fillStyle = "#facc15";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#fef9c3";
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, width, height);
+      drawItems();
+      drawPlayer();
+    }
+
+    function loop(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
+      lastTime = timestamp;
+
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
